@@ -290,6 +290,8 @@ body.high-contrast .scan-frame::after { background: none; }
         #web-camera-panel video { display:block; width:min(100%,540px); aspect-ratio:16/9; object-fit:contain; background:#142337; border-radius:10px; margin-bottom:.6rem; }
         #web-camera-panel button { margin:.15rem .15rem .15rem 0; }
         #web-camera-status:empty { display:none; }
+        .web-multi-link { margin-top:1.2rem; font-weight:600; }
+        .web-multi-link a { color:var(--ink); }
         #web-selected-photo { display:block; width:min(100%,340px); max-height:220px; object-fit:contain; background:#142337; border-radius:10px; margin:.6rem 0; }
         /* High contrast: black surfaces, yellow text and borders, like the kiosk. */
         body.high-contrast #web-demo, body.high-contrast #web-live, body.high-contrast .web-picker,
@@ -390,6 +392,7 @@ body.high-contrast .scan-frame::after { background: none; }
 <li><a href="https://commons.wikimedia.org/wiki/File:Right_Hand_Palm.png">Bare hand</a> by Eyefive45 · <a href="https://creativecommons.org/licenses/by-sa/4.0">CC BY-SA 4.0</a> · resized and recompressed</li>
 <li><a href="https://commons.wikimedia.org/wiki/File:Piece_of_wood_123424321.jpg">Wood fragment</a> by JohnnyEnglish1234 · <a href="https://creativecommons.org/publicdomain/zero/1.0/deed.en">CC0</a> · resized and recompressed</li></ul>
                 </details>
+                <p class="web-multi-link"><a href="/multi" data-i18n>Several items in one photo? Try multi-item detection (beta) →</a></p>
 
             </div>
         </section>
@@ -593,6 +596,7 @@ body.high-contrast .scan-frame::after { background: none; }
         'Bare hand': 'Main nue',
         'Wood fragment': 'Morceau de bois',
         'Sample photo credits': 'Crédits des photos d’exemple',
+        'Several items in one photo? Try multi-item detection (beta) →': 'Plusieurs objets sur une photo? Essayez la détection multi-objets (bêta) →',
         'Sample photo': 'Photo d’exemple',
         'Original photo preview': 'Aperçu de la photo originale',
         'Sample result · no live inference': 'Résultat d’exemple · aucune analyse en direct',

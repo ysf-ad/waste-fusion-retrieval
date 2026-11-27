@@ -80,6 +80,7 @@
         'Bare hand': 'Main nue',
         'Wood fragment': 'Morceau de bois',
         'Sample photo credits': 'Crédits des photos d’exemple',
+        'Several items in one photo? Try multi-item detection (beta) →': 'Plusieurs objets sur une photo? Essayez la détection multi-objets (bêta) →',
         'Sample photo': 'Photo d’exemple',
         'Original photo preview': 'Aperçu de la photo originale',
         'Sample result · no live inference': 'Résultat d’exemple · aucune analyse en direct',

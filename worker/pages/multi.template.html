@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Benny · Multi-item (beta)</title>
+<style>
+  :root { --ink:#1f3f72; --soft:#4a6aa5; --page:#6d93d0; --card:#eef5ff; --edge:#d6e7ff; --accent:#1f3f72;
+    --head:'Archivo Black','Arial Black',Impact,sans-serif; --body:'Lexend','Segoe UI',Arial,sans-serif; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:var(--body); background:var(--page); color:var(--ink); min-height:100vh; padding:12px; }
+  header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; background:linear-gradient(135deg,#a6d6ff,#cde6ff 45%,#93b5f0);
+    border:3px solid var(--edge); border-radius:14px; padding:10px 16px; }
+  header h1 { font:1.4rem var(--head); }
+  .beta { font:600 .75rem var(--body); background:var(--ink); color:#fff; border-radius:999px; padding:3px 10px; }
+  header a { margin-left:auto; color:var(--ink); font-weight:600; }
+  main { max-width:1100px; margin:12px auto 0; background:var(--card); border:3px solid var(--edge); border-radius:14px; padding:clamp(16px,3vw,36px); }
+  h2 { font:clamp(1.5rem,4vw,2.4rem) var(--head); margin-bottom:.3em; }
+  .lead { max-width:62ch; line-height:1.5; margin-bottom:1rem; }
+  .card { background:#fff; border:1px solid #aec6e5; border-radius:14px; padding:clamp(12px,2.5vw,22px); }
+  .controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.7rem; }
+  .picker { position:relative; display:flex; align-items:center; justify-content:center; min-height:48px; border:1px solid #aec6e5;
+    border-radius:10px; font-weight:600; cursor:pointer; text-align:center; padding:.5rem; }
+  .picker input[type=file] { position:absolute; inset:0; opacity:0; cursor:pointer; width:100%; height:100%; }
+  .picker:focus-within { outline:3px solid var(--ink); outline-offset:2px; }
+  button { font:600 1rem var(--body); cursor:pointer; }
+  .btn { background:var(--ink); color:#fff; border:0; border-radius:999px; padding:.7rem 1.3rem; min-height:44px; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .btn.secondary { background:#fff; color:var(--ink); border:2px solid var(--ink); }
+  #web-camera-panel { margin:.8rem 0; }
+  #web-camera-panel video { display:block; width:min(100%,560px); aspect-ratio:16/9; object-fit:contain; background:#142337; border-radius:10px; margin-bottom:.6rem; }
+  #web-camera-status:empty, #status:empty { display:none; }
+  #web-camera-status, #status { margin:.6rem 0; }
+  .stage { margin-top:1rem; display:none; }
+  .stage.on { display:block; }
+  .stage canvas { display:block; max-width:100%; max-height:62vh; margin:0 auto; border-radius:10px; background:#142337; }
+  .actions { display:flex; gap:.6rem; flex-wrap:wrap; align-items:center; margin-top:.9rem; }
+  .note { font-size:.85rem; color:var(--soft); line-height:1.4; }
+  #summary { display:flex; gap:.5rem; flex-wrap:wrap; margin:1.2rem 0 .6rem; }
+  .chip { color:#fff; border-radius:999px; padding:.35rem .8rem; font-weight:700; font-size:.9rem; }
+  #results { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:.8rem; }
+  .item { background:#fff; border:1px solid #aec6e5; border-left:8px solid var(--bin,#6b7280); border-radius:12px; padding:.8rem; display:flex; gap:.7rem; }
+  .item img { width:84px; height:84px; object-fit:contain; background:#142337; border-radius:8px; flex:none; }
+  .num { display:inline-grid; place-items:center; width:1.6rem; height:1.6rem; border-radius:50%; background:var(--bin,#6b7280); color:#fff; font-weight:700; font-size:.85rem; margin-right:.35rem; }
+  .item h3 { font:1.05rem/1.25 var(--head); margin-bottom:.25rem; overflow-wrap:anywhere; }
+  .bin { font-weight:700; color:var(--bin,#6b7280); }
+  .conf { font-size:.85rem; margin:.15rem 0; }
+  .item ul { margin:.3rem 0 0 1rem; font-size:.85rem; line-height:1.35; }
+  .item .others { font-size:.8rem; color:var(--soft); margin-top:.3rem; }
+  footer { max-width:1100px; margin:10px auto; text-align:center; font-size:.85rem; color:#fff; }
+  footer a { color:#fff; }
+  @media (max-width:520px) { .controls { grid-template-columns:1fr; } .actions .btn { width:100%; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>♻️ Benny</h1><span class="beta">Multi-item · beta</span>
+  <a href="/benny">← Single-item demo</a>
+</header>
+<main>
+  <h2>Several items in one photo</h2>
+  <p class="lead">Lay out a few items — say a fork, a foam tray and a can — and take one photo. Benny finds each item, then sorts each one against the Waste Wizard catalog.</p>
+  <section class="card" aria-label="Choose a photo">
+    <div class="controls">
+      <label class="picker">Choose a photo<input id="file" type="file" accept="image/jpeg,image/png" /></label>
+      <div class="picker"><button class="btn" id="web-camera-open" type="button">Take Photo</button></div>
+    </div>
+    <div id="web-camera-panel" hidden>
+      <video id="web-camera-video" autoplay muted playsinline aria-label="Camera preview"></video>
+      <button class="btn" id="web-camera-snap" type="button" disabled>Capture photo</button>
+      <button class="btn secondary" id="web-camera-close" type="button">Close camera</button>
+    </div>
+    <p id="web-camera-status" role="status" aria-live="polite"></p>
+    <label id="web-native-camera" class="picker" hidden>Try device camera<input id="web-camera-file" type="file" accept="image/jpeg,image/png" capture="environment" /></label>
+    <p class="note">You can also paste an image (Ctrl+V). JPEG or PNG up to 10 MB. Analyze sends a prepared copy, and crops of each item, to the model provider.</p>
+    <div class="stage" id="stage">
+      <canvas id="view" aria-label="Photo with numbered item boxes"></canvas>
+    </div>
+    <div class="actions">
+      <button class="btn" id="analyze" type="button" disabled>Find and sort items</button>
+      <span class="note">Up to 4 items per photo.</span>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
+  </section>
+  <div id="summary"></div>
+  <div id="results"></div>
+</main>
+<footer>
+  Model confidence is not calibrated certainty. Item detection uses an early (beta) model feature and can miss, merge or split items.
+  <br /><a href="/benny">Back to the single-item demo</a>
+</footer>
+<script>
+/*BENNY_CAMERA*/
+</script>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const BIN_COLORS = { 'Blue Bin':'#2b67c4', 'Green Bin':'#3b7a52', 'Garbage Bin':'#3f4650', 'HHW':'#b45309', 'Electronic Waste':'#7c3aed',
+    'Oversized Item':'#0e7490', 'Yard Waste':'#4d7c0f', 'Metal':'#475569', 'Depot':'#9a3412', 'Not Accepted':'#991b1b' };
+  const colorFor = bin => BIN_COLORS[bin] || '#6b7280';
+  let selected = null, busy = false, work = null;
+  const fileInput = $('file'), cameraFile = $('web-camera-file'), analyzeBtn = $('analyze'), status = $('status');
+  const say = text => { status.textContent = text; };
+  const update = () => { analyzeBtn.disabled = busy || !selected; };
+
+  async function loadBitmap(file) {
+    if (!['image/png','image/jpeg'].includes(file.type) || file.size < 1 || file.size > 10_000_000) throw new Error('Choose a JPEG or PNG up to 10 MB.');
+    return createImageBitmap(file, { imageOrientation: 'from-image' });
+  }
+  // Full image, at most 1568 px on the long side, as the working canvas.
+  async function select(file) {
+    const bitmap = await loadBitmap(file);
+    try {
+      if (bitmap.width * bitmap.height > 24_000_000) throw new Error('Choose an image under 24 megapixels.');
+      const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
+      work = document.createElement('canvas');
+      work.width = Math.max(1, Math.round(bitmap.width * scale)); work.height = Math.max(1, Math.round(bitmap.height * scale));
+      const ctx = work.getContext('2d', { alpha: false });
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, work.width, work.height);
+      ctx.drawImage(bitmap, 0, 0, work.width, work.height);
+    } finally { bitmap.close(); }
+    selected = file;
+    $('summary').replaceChildren(); $('results').replaceChildren();
+    draw([]);
+    say('Photo ready. Press “Find and sort items”.');
+    update();
+  }
+  function draw(objects, colors = []) {
+    const view = $('view');
+    view.width = work.width; view.height = work.height;
+    const ctx = view.getContext('2d');
+    ctx.drawImage(work, 0, 0);
+    const line = Math.max(3, Math.round(Math.max(work.width, work.height) / 250));
+    objects.forEach((o, i) => {
+      const x = o.box.left * work.width, y = o.box.top * work.height, w = (o.box.right - o.box.left) * work.width, h = (o.box.bottom - o.box.top) * work.height;
+      ctx.strokeStyle = colors[i] || '#facc15'; ctx.lineWidth = line; ctx.strokeRect(x, y, w, h);
+      const r = line * 5;
+      ctx.fillStyle = colors[i] || '#facc15'; ctx.beginPath(); ctx.arc(x + r, y + r, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = colors[i] ? '#fff' : '#000'; ctx.font = `bold ${Math.round(r * 1.2)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1), x + r, y + r + 1);
+    });
+    $('stage').classList.add('on');
+  }
+  const toJpeg = (canvas, quality = .9) => canvas.toDataURL('image/jpeg', quality);
+  // Pad each box so the crop keeps the whole item, then scale to a size the model reads well.
+  function crop(box) {
+    const bw = box.right - box.left, bh = box.bottom - box.top;
+    const pad = .12 * Math.max(bw, bh) + .02;
+    const l = Math.max(0, box.left - pad), r = Math.min(1, box.right + pad), t = Math.max(0, box.top - pad), b = Math.min(1, box.bottom + pad);
+    const sx = l * work.width, sy = t * work.height, sw = Math.max(1, (r - l) * work.width), sh = Math.max(1, (b - t) * work.height);
+    const scale = Math.min(1024 / Math.max(sw, sh), Math.max(1, 320 / Math.min(sw, sh)));
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(sw * scale)); out.height = Math.max(1, Math.round(sh * scale));
+    out.getContext('2d', { alpha: false }).drawImage(work, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    return toJpeg(out);
+  }
+  async function post(path, body) {
+    const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let data = {};
+    try { data = await response.json(); } catch { /* keep generic error */ }
+    if (!response.ok) throw new Error(data.error || `Server error: ${response.status}`);
+    return data;
+  }
+  const pct = p => Number.isFinite(p) ? `${p === 1 ? 100 : Math.min(99.9, Number((p * 100).toFixed(1)))}%` : 'unavailable';
+  function describe(d) {
+    if (d.status === 'catalog_match' && d.selected_item) {
+      const bin = d.policy_category || d.category || d.source_category || '';
+      const rules = Array.isArray(d.rule_evaluation) && d.rule_evaluation.length
+        ? d.rule_evaluation.filter(r => r.state !== 'does_not_apply').map(r => r.text) : (d.instructions || []);
+      const others = (d.alternatives || []).filter(a => a?.item && a.probability >= .01).slice(0, 2).map(a => `${a.item} ${Math.round(a.probability * 100)}%`);
+      return { name: d.selected_item, bin, confidence: d.match_probability, rules: rules.slice(0, 2), others };
+    }
+    if (d.status === 'no_item') return { name: 'No waste item here', bin: '', confidence: d.observed?.subject?.p, rules: [], others: [] };
+    if (d.error) return { name: 'Could not analyze this item', bin: '', confidence: null, rules: [d.error], others: [] };
+    return { name: 'Item not confirmed', bin: '', confidence: d.observed?.match?.choice === 'none' ? d.observed.match.p : d.match_probability, rules: ['Try a closer photo of this item.'], others: [] };
+  }
+  function render(crops, items) {
+    const described = items.map(describe);
+    const colors = described.map(d => d.bin ? colorFor(d.bin) : '#6b7280');
+    const summary = $('summary'); summary.replaceChildren();
+    const groups = {};
+    described.forEach((d, i) => { const key = d.bin || 'No bin'; (groups[key] ||= []).push(i + 1); });
+    for (const [bin, nums] of Object.entries(groups)) {
+      const chip = document.createElement('span'); chip.className = 'chip'; chip.style.background = bin === 'No bin' ? '#6b7280' : colorFor(bin);
+      chip.textContent = `${bin}: ${nums.map(n => '#' + n).join(', ')}`; summary.appendChild(chip);
+    }
+    const list = $('results'); list.replaceChildren();
+    described.forEach((d, i) => {
+      const card = document.createElement('article'); card.className = 'item'; card.style.setProperty('--bin', colors[i]);
+      const img = document.createElement('img'); img.src = crops[i]; img.alt = `Crop of item ${i + 1}`;
+      const body = document.createElement('div');
+      const h = document.createElement('h3'); const num = document.createElement('span'); num.className = 'num'; num.textContent = String(i + 1);
+      h.append(num, document.createTextNode(d.name));
+      body.appendChild(h);
+      if (d.bin) { const bin = document.createElement('div'); bin.className = 'bin'; bin.textContent = d.bin; body.appendChild(bin); }
+      const conf = document.createElement('div'); conf.className = 'conf'; conf.textContent = `Model confidence: ${pct(d.confidence)}`; body.appendChild(conf);
+      if (d.rules.length) { const ul = document.createElement('ul'); for (const r of d.rules) { const li = document.createElement('li'); li.textContent = r; ul.appendChild(li); } body.appendChild(ul); }
+      if (d.others.length) { const o = document.createElement('div'); o.className = 'others'; o.textContent = `Other possibilities: ${d.others.join(' · ')}`; body.appendChild(o); }
+      card.append(img, body); list.appendChild(card);
+    });
+    return colors;
+  }
+  analyzeBtn.addEventListener('click', async () => {
+    if (busy || !selected || !work) return;
+    busy = true; update(); cameraControl?.close();
+    $('summary').replaceChildren(); $('results').replaceChildren();
+    const started = performance.now();
+    try {
+      say('Finding items…');
+      const full = toJpeg(work);
+      const located = await post('/api/multi/locate', { image: full });
+      if (!located.count) { draw([]); say('No waste items were found in this photo.'); return; }
+      const objects = located.objects;
+      // One item: the whole photo keeps the most context.
+      const single = objects.length <= 1;
+      const crops = single ? [full] : objects.map(o => crop(o.box));
+      draw(single ? [] : objects);
+      say(single ? 'Found 1 item. Sorting it…' : `Found ${objects.length} items. Sorting each one…`);
+      const classified = await post('/api/multi/classify', { crops });
+      const colors = render(crops, classified.items);
+      if (!single) draw(objects, colors);
+      const seconds = ((performance.now() - started) / 1000).toFixed(1);
+      say(`${classified.items.length} item${classified.items.length === 1 ? '' : 's'} sorted in ${seconds}s.` +
+        (located.more_than_max ? ' More than 4 items were detected; only the first 4 are shown.' : ''));
+    } catch (error) {
+      say(error instanceof Error ? error.message : 'Analysis failed.');
+    } finally { busy = false; update(); }
+  });
+  const choose = async file => { if (!file || busy) return; try { await select(file); } catch (e) { say(e.message); } };
+  fileInput.addEventListener('change', () => choose(fileInput.files?.[0]));
+  cameraFile.addEventListener('change', () => choose(cameraFile.files?.[0]));
+  const cameraControl = window.BennyCamera?.attach({ enabled: () => !busy, onPhoto: photo => choose(photo) });
+  document.addEventListener('paste', event => {
+    const item = [...(event.clipboardData?.items || [])].find(e => e.kind === 'file' && e.type.startsWith('image/'));
+    if (!item) return;
+    event.preventDefault();
+    choose(item.getAsFile());
+  });
+  update();
+})();
+</script>
+</body>
+</html>

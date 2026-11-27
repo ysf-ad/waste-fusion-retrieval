@@ -66,6 +66,8 @@ export async function buildBennyWeb() {
         #web-camera-panel video { display:block; width:min(100%,540px); aspect-ratio:16/9; object-fit:contain; background:#142337; border-radius:10px; margin-bottom:.6rem; }
         #web-camera-panel button { margin:.15rem .15rem .15rem 0; }
         #web-camera-status:empty { display:none; }
+        .web-multi-link { margin-top:1.2rem; font-weight:600; }
+        .web-multi-link a { color:var(--ink); }
         #web-selected-photo { display:block; width:min(100%,340px); max-height:220px; object-fit:contain; background:#142337; border-radius:10px; margin:.6rem 0; }
         /* High contrast: black surfaces, yellow text and borders, like the kiosk. */
         body.high-contrast #web-demo, body.high-contrast #web-live, body.high-contrast .web-picker,
@@ -135,6 +137,7 @@ export async function buildBennyWeb() {
                     <summary data-i18n>Sample photo credits</summary>
                     <ul>${creditList}</ul>
                 </details>
+                <p class="web-multi-link"><a href="/multi" data-i18n>Several items in one photo? Try multi-item detection (beta) →</a></p>
 
             </div>
         </section>
@@ -185,14 +188,24 @@ export async function buildBennyWeb() {
     replace('            if (debugMode) return; // never store fake debug photos','            return; // Web demo does not save any photos.');
     return '<!-- Generated from the Pi kiosk. Run node worker/scripts/build-benny-web.mjs; do not edit directly. -->\n' + page.replace(/^[\t ]+$/gm, '');
 }
+// Multi-item prototype page (/multi): template plus the shared camera helper.
+export async function buildBennyMulti() {
+    const template = await readFile(new URL('../pages/multi.template.html', import.meta.url), 'utf8');
+    const camera = await readFile(new URL('benny-camera.js', source), 'utf8');
+    if (template.split('/*BENNY_CAMERA*/').length !== 2) throw new Error('Multi template needs exactly one camera placeholder');
+    return '<!-- Generated from worker/pages/multi.template.html. Run node worker/scripts/build-benny-web.mjs; do not edit directly. -->\n' +
+        template.replace('/*BENNY_CAMERA*/', () => camera.replace(/<\/script/gi, '<\\/script'));
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-    const target = new URL('../public/benny.html', import.meta.url);
-    const page = await buildBennyWeb();
-    if (process.argv.includes('--check')) {
-        if ((await readFile(target,'utf8')).replaceAll('\r\n','\n') !== page.replaceAll('\r\n','\n')) throw new Error('Generated Benny demo is stale');
-    } else {
-        await mkdir(new URL('.',target),{recursive:true});
-        await writeFile(target,page);
+    for (const [name, build] of [['benny.html', buildBennyWeb], ['multi.html', buildBennyMulti]]) {
+        const target = new URL(`../public/${name}`, import.meta.url);
+        const page = await build();
+        if (process.argv.includes('--check')) {
+            if ((await readFile(target,'utf8')).replaceAll('\r\n','\n') !== page.replaceAll('\r\n','\n')) throw new Error(`Generated ${name} is stale`);
+        } else {
+            await mkdir(new URL('.',target),{recursive:true});
+            await writeFile(target,page);
+        }
     }
     console.log(`Benny web demo ${process.argv.includes('--check') ? 'verified' : 'built'}`);
 }

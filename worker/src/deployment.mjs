@@ -1,5 +1,6 @@
 import { createHandler } from './service.mjs';
-import { PROVIDERS, isLiquid, supportsExact } from './providers.mjs';
+import { PROVIDERS, isLiquid, supportsExact, askModel } from './providers.mjs';
+import { locateQuestions, parseLocate, MAX_ITEMS } from './multi.mjs';
 import { MAX_IMAGE_BYTES, MAX_BASE64_CHARS, MAX_REQUEST_BYTES, IMAGE_LIMIT_MESSAGE, REQUEST_LIMIT_MESSAGE } from './image-limits.mjs';
 
 const LIMITS = { per_ip_per_minute: 60, per_location_per_minute: 120, approximate: true };
@@ -109,7 +110,9 @@ export function createDeployedHandler(items, ask) {
         image: { format: 'JPEG/PNG', suggested_width: 384, suggested_height: 384, minimum_side: 280, maximum_side: 1568,
           maximum_bytes: MAX_IMAGE_BYTES, maximum_base64_chars: MAX_BASE64_CHARS, maximum_request_bytes: MAX_REQUEST_BYTES } }));
     }
-    const inference = (legacyPredict || url.pathname === '/api/classify' || url.pathname === '/') && request.method === 'POST';
+    const multiLocate = url.pathname === '/api/multi/locate' && request.method === 'POST';
+    const multiClassify = url.pathname === '/api/multi/classify' && request.method === 'POST';
+    const inference = ((legacyPredict || url.pathname === '/api/classify' || url.pathname === '/') && request.method === 'POST') || multiLocate || multiClassify;
     if (legacyPredict && request.method !== 'POST') return finish(asJson({ error: 'POST only' }, 405));
     const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     const tokenOK = env.WASTEWIZARD_CLIENT_TOKEN && request.headers.get('Authorization') === `Bearer ${env.WASTEWIZARD_CLIENT_TOKEN}`;
@@ -121,7 +124,19 @@ export function createDeployedHandler(items, ask) {
     if (inference) imagePipelineActive = true;
     try {
       if (!inference) return finish(await core(request, env));
-      const normalized = await canonicalRequest(request);
+      // Multi-item classify sends up to MAX_ITEMS crops; each counts as one analysis.
+      let normalized = null, crops = null;
+      if (multiClassify) {
+        const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (type !== 'application/json') throw Object.assign(new Error('Send JSON with a crops array.'), { status: 415 });
+        let body;
+        try { body = JSON.parse(new TextDecoder().decode(await readBody(request))); }
+        catch (error) { if (error.status) throw error; throw Object.assign(new Error('Malformed JSON.'), { status: 400 }); }
+        crops = body?.crops;
+        if (!Array.isArray(crops) || crops.length < 1 || crops.length > MAX_ITEMS || !crops.every(crop => typeof crop === 'string')) {
+          throw Object.assign(new Error(`Send 1 to ${MAX_ITEMS} cropped images.`), { status: 400 });
+        }
+      } else normalized = await canonicalRequest(request);
       if (env.REQUIRE_RATE_LIMITER === 'true' && (!env.AI_IP_LIMITER || !env.AI_GLOBAL_LIMITER)) {
         return finish(asJson({ error: 'Inference safety limiter is unavailable.', code: 'limiter_unavailable', automatic_routing_enabled: false }, 503));
       }
@@ -129,10 +144,37 @@ export function createDeployedHandler(items, ask) {
         // Cloudflare overwrites CF-Connecting-IP. Counters are shared across both
         // Worker names via the same account namespace, but are approximate per colo.
         const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-        const perIp = await env.AI_IP_LIMITER.limit({ key: `wastewizard:${ip}` });
-        if (!perIp.success) return finish(asJson({ error: 'Too many analyses. Please wait one minute.', code: 'rate_limited', retry_after_seconds: 60, automatic_routing_enabled: false }, 429, { 'Retry-After': '60' }));
-        const global = await env.AI_GLOBAL_LIMITER.limit({ key: 'wastewizard:all' });
-        if (!global.success) return finish(asJson({ error: 'Demo is busy. Please wait one minute.', code: 'demo_busy', retry_after_seconds: 60, automatic_routing_enabled: false }, 429, { 'Retry-After': '60' }));
+        for (let unit = 0; unit < (crops ? crops.length : 1); unit++) {
+          const perIp = await env.AI_IP_LIMITER.limit({ key: `wastewizard:${ip}` });
+          if (!perIp.success) return finish(asJson({ error: 'Too many analyses. Please wait one minute.', code: 'rate_limited', retry_after_seconds: 60, automatic_routing_enabled: false }, 429, { 'Retry-After': '60' }));
+          const global = await env.AI_GLOBAL_LIMITER.limit({ key: 'wastewizard:all' });
+          if (!global.success) return finish(asJson({ error: 'Demo is busy. Please wait one minute.', code: 'demo_busy', retry_after_seconds: 60, automatic_routing_enabled: false }, 429, { 'Retry-After': '60' }));
+        }
+      }
+      if (multiLocate) {
+        if ((env.DECISION_PROVIDER || 'jev') !== 'jev') throw Object.assign(new Error('Multi-item detection requires the Jev provider.'), { status: 400 });
+        if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(normalized.body?.image || '')) throw Object.assign(new Error('Use a prepared JPEG or PNG image.'), { status: 400 });
+        const askFn = ask || askModel;
+        const t = performance.now();
+        const result = await askFn({ image: normalized.body.image, questions: locateQuestions(), provider: 'jev', env, timeoutMs: 4000 });
+        const located = parseLocate(result?.answers);
+        return finish(asJson({ ...located, max_items: MAX_ITEMS, model_calls: 1, usage: result?.usage ?? null,
+          inference_time_ms: Math.round(performance.now() - t), build_id: env.BUILD_ID || 'development', automatic_routing_enabled: false }));
+      }
+      if (multiClassify) {
+        const t = performance.now();
+        const classifyUrl = new URL(request.url); classifyUrl.pathname = '/api/classify';
+        const headers = new Headers(request.headers); headers.set('Content-Type', 'application/json'); headers.delete('Content-Length');
+        // Each crop gets the normal exact decision; crops run in parallel.
+        const results = await Promise.all(crops.map(async image => {
+          try {
+            const response = await core(new Request(classifyUrl, { method: 'POST', headers }), env, { image, mode: 'exact' });
+            return { http_status: response.status, ...(await response.json()) };
+          } catch (error) {
+            return { http_status: 503, error: 'Analysis failed for this item.', status: 'manual_review', category: null };
+          }
+        }));
+        return finish(asJson({ items: results, inference_time_ms: Math.round(performance.now() - t), build_id: env.BUILD_ID || 'development', automatic_routing_enabled: false }));
       }
       const response = await core(normalized.request, env, normalized.body);
       const data = await response.json();
