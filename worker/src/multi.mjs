@@ -6,9 +6,16 @@ export const MAX_ITEMS = 4;
 export const MAX_SLOTS = 8;
 export const LOCATE_MODEL = 'd1.2';
 
+// Two phrasings in one call, merged and de-duplicated. On realistic photos the
+// "any object" question misses large items on trays (a meal, a big bottle) while
+// the packaging question finds them; together they cover clean and cluttered scenes.
 export function locateQuestions() {
-  return { objs: { type: 'boxes', max: MAX_SLOTS,
-    instructions: 'Every separate object in `photo` that someone might throw away. One box per physical object; a bowl with food in it, a bottle with its cap, or a cutlery packet is one object. Ignore hands, people, furniture, walls, floors and background.' } };
+  return {
+    objs: { type: 'boxes', max: MAX_SLOTS,
+      instructions: 'Every separate object in `photo` that someone might throw away. One box per physical object; a bowl with food in it, a bottle with its cap, or a cutlery packet is one object. Ignore hands, people, furniture, walls, floors and background.' },
+    objs2: { type: 'boxes', max: MAX_SLOTS,
+      instructions: 'Every food container, tray, bowl, cup, bottle, can, bag, wrapper, cutlery item or other packaging in `photo`, including large ones and ones partly covered. One box per physical object. Ignore hands, people, furniture and background.' },
+  };
 }
 
 const area = b => Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
@@ -33,12 +40,18 @@ function validBox(box) {
 // item, so it only softly weights the ranking.
 export const rank = o => o.found * (0.3 + o.confidence) * Math.sqrt(area(o.box));
 
-// answer: the Liquid `boxes` answer. Returns the best MAX_ITEMS objects left to
-// right plus how many were detected, for honest "showing 4 of N" messaging.
-export function parseLocate(answer) {
-  if (!answer || answer.type !== 'boxes' || !Array.isArray(answer.boxes)) throw Object.assign(new Error('Invalid detection response from the model.'), { status: 502 });
+const touches = (a, b) => overlap(a, b) > 0.12 || containment(a, b) > 0.3;
+
+// answers: one Liquid `boxes` answer, or a list of them (merged). Returns the best
+// MAX_ITEMS objects left to right plus how many were detected, for honest
+// "showing 4 of N" messaging.
+export function parseLocate(answers) {
+  const list = (Array.isArray(answers) ? answers : [answers]).filter(a => a !== undefined && a !== null);
+  if (!list.length || list.some(a => a.type !== 'boxes' || !Array.isArray(a.boxes))) {
+    throw Object.assign(new Error('Invalid detection response from the model.'), { status: 502 });
+  }
   const found = [];
-  for (const entry of answer.boxes) {
+  for (const entry of list.flatMap(a => a.boxes)) {
     if (!validBox(entry?.box)) continue;
     const presence = Number.isFinite(entry.found) ? entry.found : 1;
     if (presence < 0.5) continue;
@@ -50,14 +63,17 @@ export function parseLocate(answer) {
   }
   const kept = [];
   for (const candidate of found.sort((a, b) => rank(b) - rank(a))) {
-    const clash = kept.some(other => overlap(other.box, candidate.box) > 0.5 || containment(other.box, candidate.box) > 0.85);
+    // The two questions often box the same thing twice, a little differently.
+    const clash = kept.some(other => overlap(other.box, candidate.box) > 0.45 || containment(other.box, candidate.box) > 0.7);
     if (!clash) kept.push(candidate);
   }
   const objects = kept.slice(0, MAX_ITEMS).sort((a, b) => a.box.left - b.box.left);
   const detected = kept.length;
-  return { detected, shown: objects.length, truncated: detected > MAX_ITEMS || answer.at_least === true,
-    // A pile of touching items: boxes overlap and are individually unreliable.
-    dense: detected >= 5 || answer.at_least === true,
+  const atLeast = list.some(a => a.at_least === true && a.boxes.length >= MAX_SLOTS);
+  // A pile: most boxes touch another box, so each box is unreliable.
+  const touching = kept.filter((item, i) => kept.some((other, j) => i !== j && touches(item.box, other.box))).length;
+  return { detected, shown: objects.length, truncated: detected > MAX_ITEMS || atLeast,
+    dense: detected >= 5 && touching / detected >= 0.5,
     whole_photo: objects.length === 1 && area(objects[0].box) >= 0.8,
-    model_count: Number.isFinite(answer.count) ? answer.count : detected, objects };
+    model_count: Math.max(...list.map(a => Number.isFinite(a.count) ? a.count : 0), detected), objects };
 }

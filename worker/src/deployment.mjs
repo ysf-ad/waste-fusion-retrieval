@@ -162,7 +162,7 @@ export function createDeployedHandler(items, ask) {
         const askFn = ask || askModel;
         const t = performance.now();
         const result = await askFn({ image: normalized.body.image, questions: locateQuestions(), provider: locateModel, env, timeoutMs: 6000 });
-        const located = parseLocate(result?.answers?.objs);
+        const located = parseLocate([result?.answers?.objs, result?.answers?.objs2]);
         return finish(asJson({ ...located, max_items: MAX_ITEMS, model: locateModel, model_calls: 1, usage: result?.usage ?? null,
           inference_time_ms: Math.round(performance.now() - t), build_id: env.BUILD_ID || 'development', automatic_routing_enabled: false }));
       }

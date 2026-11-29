@@ -79,7 +79,7 @@
     </div>
     <div class="actions">
       <button class="btn" id="analyze" type="button" disabled>Find and sort items</button>
-      <span class="note">Up to 4 items per photo.</span>
+      <span class="note">Up to 4 items per photo. Works best with items spread out, not piled up.</span>
     </div>
     <p id="status" role="status" aria-live="polite"></p>
   </section>
@@ -220,13 +220,24 @@
       draw(single ? [] : objects);
       say(single ? 'Found 1 item. Sorting it…' : `Found ${objects.length} items. Sorting each one…`);
       const classified = await post('/api/multi/classify', { crops });
-      const colors = render(crops, classified.items);
-      if (!single) draw(objects, colors);
+      // Two overlapping boxes that sort to the same catalog item are one item boxed twice.
+      let keep = classified.items.map((_, i) => i);
+      if (!single) {
+        const names = classified.items.map(d => d.status === 'catalog_match' ? d.selected_item : null);
+        const area = b => (b.right - b.left) * (b.bottom - b.top);
+        const inter = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+        const same = (i, j) => names[i] && names[i] === names[j] && inter(objects[i].box, objects[j].box) / Math.min(area(objects[i].box), area(objects[j].box)) > .3;
+        const conf = i => classified.items[i].match_probability ?? 0;
+        keep = keep.filter(i => !keep.some(j => j !== i && same(i, j) && (conf(j) > conf(i) || (conf(j) === conf(i) && j < i))));
+      }
+      const shownObjects = single ? objects : keep.map(i => objects[i]);
+      const colors = render(keep.map(i => crops[i]), keep.map(i => classified.items[i]));
+      if (!single) draw(shownObjects, colors);
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
       const notes = [];
       if (located.truncated) notes.push(`Showing the ${objects.length} clearest of ${located.detected > objects.length ? located.detected : 'more than ' + objects.length} detected items. Photograph the rest separately.`);
       if (located.dense) notes.push('This looks like a pile: items overlap, so the boxes and results may be rough. Spread the items out and retake the photo for better results.');
-      say(`${classified.items.length} item${classified.items.length === 1 ? '' : 's'} sorted in ${seconds}s. ${notes.join(' ')}`.trim());
+      say(`${keep.length} item${keep.length === 1 ? '' : 's'} sorted in ${seconds}s. ${notes.join(' ')}`.trim());
     } catch (error) {
       say(error instanceof Error ? error.message : 'Analysis failed.');
     } finally { busy = false; update(); }

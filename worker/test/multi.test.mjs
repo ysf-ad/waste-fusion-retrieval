@@ -9,11 +9,24 @@ const JPEG = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==';
 const entry = (left, right, top = .2, bottom = .8, confidence = .8, found = .95) => ({ box: { left, right, top, bottom }, found, confidence });
 const boxes = (list, extra = {}) => ({ type: 'boxes', boxes: list, count: list.length, at_least: false, presence: list.map(b => b.found), ...extra });
 
-test('locate schema: one Liquid boxes question with a bounded slot count', () => {
+test('locate schema: two Liquid boxes questions with bounded slots', () => {
   const q = locateQuestions();
-  assert.deepEqual(Object.keys(q), ['objs']);
-  assert.equal(q.objs.type, 'boxes'); assert.equal(q.objs.max, MAX_SLOTS);
-  assert.match(q.objs.instructions, /`photo`/);
+  assert.deepEqual(Object.keys(q), ['objs', 'objs2']);
+  for (const key of ['objs', 'objs2']) { assert.equal(q[key].type, 'boxes'); assert.equal(q[key].max, MAX_SLOTS); assert.match(q[key].instructions, /`photo`/); }
+});
+
+test('parseLocate merges both questions and removes the same object boxed twice', () => {
+  const a = boxes([entry(.1, .3, .2, .8, .9), entry(.6, .8, .2, .6, .7)]);
+  const b = boxes([entry(.11, .32, .22, .82, .6), entry(.4, .5, .3, .7, .5)]);
+  const r = parseLocate([a, b]);
+  assert.equal(r.detected, 3);
+  assert.deepEqual(r.objects.map(o => o.box.left), [.1, .4, .6]);
+  assert.throws(() => parseLocate([a, { type: 'choice' }]), /Invalid detection response/);
+});
+
+test('parseLocate removes a fragment that mostly lies inside a better box', () => {
+  const r = parseLocate(boxes([entry(.5, .9, .1, .9, .9), entry(.55, .65, .3, .5, .3), entry(.1, .2, .1, .3, .8)]));
+  assert.equal(r.objects.length, 2);
 });
 
 test('parseLocate sorts left to right and reports counts', () => {
@@ -40,14 +53,24 @@ test('parseLocate keeps a valid low-confidence item but drops tiny zero-confiden
   assert.equal(r.objects[0].box.left, .1);
 });
 
-test('parseLocate caps at four best items, flags truncation and dense piles', () => {
-  const list = Array.from({ length: 7 }, (_, i) => entry(i * .13, i * .13 + .1, .2, .6 + i * .02, .3 + i * .1));
+test('parseLocate caps at four best items and flags truncation', () => {
+  // Seven well-separated items (a tidy table): truncated, but not a pile.
+  const list = Array.from({ length: 7 }, (_, i) => entry(i * .14, i * .14 + .1, .2, .5 + i * .02, .3 + i * .1));
   const r = parseLocate(boxes(list));
-  assert.equal(r.detected, 7); assert.equal(r.shown, MAX_ITEMS); assert.equal(r.truncated, true); assert.equal(r.dense, true);
+  assert.equal(r.detected, 7); assert.equal(r.shown, MAX_ITEMS); assert.equal(r.truncated, true); assert.equal(r.dense, false);
   const kept = new Set(r.objects.map(o => o.confidence));
   for (const dropped of [.3, .4]) assert.equal(kept.has(dropped), false, 'lowest-scoring items are the ones dropped');
   assert.deepEqual([...r.objects].map(o => o.box.left), [...r.objects].map(o => o.box.left).sort((a, b) => a - b));
-  assert.equal(parseLocate(boxes([entry(.1, .2)], { at_least: true })).dense, true, 'model says there may be more');
+  const full = boxes(Array.from({ length: MAX_SLOTS }, (_, i) => entry(i * .12, i * .12 + .1)), { at_least: true });
+  assert.equal(parseLocate(full).truncated, true, 'model used every slot, so there may be more');
+});
+
+test('parseLocate flags a pile only when boxes mostly overlap each other', () => {
+  const pile = Array.from({ length: 6 }, (_, i) => entry(.1 + i * .05, .4 + i * .05, .2, .8, .6 + i * .01));
+  // Staggered overlapping boxes survive de-duplication only when they overlap partially.
+  const staggered = Array.from({ length: 6 }, (_, i) => entry(i * .16, i * .16 + .26, .2, .8, .5 + i * .02));
+  assert.equal(parseLocate(boxes(staggered)).dense, true);
+  assert.equal(parseLocate(boxes(pile)).dense, false, 'near-identical boxes collapse into fewer items instead');
 });
 
 test('parseLocate flags a single box covering the whole photo and handles no items', () => {
