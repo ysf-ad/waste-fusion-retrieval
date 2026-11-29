@@ -64,7 +64,10 @@ export function parseLocate(answers) {
   const kept = [];
   for (const candidate of found.sort((a, b) => rank(b) - rank(a))) {
     // The two questions often box the same thing twice, a little differently.
-    const clash = kept.some(other => overlap(other.box, candidate.box) > 0.45 || containment(other.box, candidate.box) > 0.7);
+    // Nested boxes of similar size are the same object framed twice. A much smaller
+    // box inside a big one (a fork on a foam tray, a lid on a cup) is its own item.
+    const clash = kept.some(other => overlap(other.box, candidate.box) > 0.45 ||
+      (containment(other.box, candidate.box) > 0.7 && area(candidate.box) / area(other.box) > 0.4));
     if (!clash) kept.push(candidate);
   }
   const objects = kept.slice(0, MAX_ITEMS).sort((a, b) => a.box.left - b.box.left);

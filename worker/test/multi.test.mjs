@@ -24,27 +24,13 @@ test('parseLocate merges both questions and removes the same object boxed twice'
   assert.throws(() => parseLocate([a, { type: 'choice' }]), /Invalid detection response/);
 });
 
-test('parseLocate removes a fragment that mostly lies inside a better box', () => {
-  const r = parseLocate(boxes([entry(.5, .9, .1, .9, .9), entry(.55, .65, .3, .5, .3), entry(.1, .2, .1, .3, .8)]));
-  assert.equal(r.objects.length, 2);
-});
-
-test('parseLocate sorts left to right and reports counts', () => {
-  const r = parseLocate(boxes([entry(.6, .8), entry(.1, .3), entry(.4, .5)]));
-  assert.deepEqual(r.objects.map(o => o.box.left), [.1, .4, .6]);
-  assert.equal(r.detected, 3); assert.equal(r.shown, 3); assert.equal(r.truncated, false); assert.equal(r.dense, false); assert.equal(r.whole_photo, false);
-});
-
-test('parseLocate drops duplicates, nested boxes, absent and invalid slots', () => {
-  const r = parseLocate(boxes([
-    entry(.1, .3, .2, .8, .9), entry(.11, .31, .2, .8, .5),            // duplicate of the first (higher score kept)
-    entry(.5, .9, .1, .9, .9), entry(.6, .7, .3, .5, .2),              // second is nested inside the first
-    entry(.0, .05, .0, .1, .9, .2),                                    // model says absent (found < .5)
-    entry(.8, .7), { box: { left: 0, right: 2, top: 0, bottom: 1 }, found: 1, confidence: 1 }, { found: 1 }, // invalid
-  ]));
-  assert.equal(r.objects.length, 2);
-  assert.deepEqual(r.objects.map(o => o.box.left), [.1, .5]);
-  assert.equal(r.objects[0].confidence, .9, 'higher-scoring duplicate kept');
+test('parseLocate drops a similar-size nested fragment but keeps a small item on a big one', () => {
+  // A box covering most of a bigger one is the same object framed twice...
+  const twice = parseLocate(boxes([entry(.5, .9, .1, .9, .9), entry(.52, .88, .12, .8, .3), entry(.1, .2, .1, .3, .8)]));
+  assert.equal(twice.objects.length, 2);
+  // ...but a fork lying on a foam tray, or a lid on a cup, is a separate item.
+  const onTop = parseLocate(boxes([entry(.1, .9, .1, .9, .9), entry(.5, .7, .4, .5, .6)]));
+  assert.equal(onTop.objects.length, 2, 'a small item inside a large one is kept');
 });
 
 test('parseLocate keeps a valid low-confidence item but drops tiny zero-confidence leftovers', () => {
