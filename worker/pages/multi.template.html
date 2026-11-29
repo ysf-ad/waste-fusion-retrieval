@@ -145,9 +145,10 @@
   }
   const toJpeg = (canvas, quality = .9) => canvas.toDataURL('image/jpeg', quality);
   // Pad each box so the crop keeps the whole item, then scale to a size the model reads well.
-  function crop(box) {
+  function crop(box, confidence) {
     const bw = box.right - box.left, bh = box.bottom - box.top;
-    const pad = .12 * Math.max(bw, bh) + .02;
+    // A box the model is unsure about gets extra room so the item is not cut off.
+    const pad = (confidence < .5 ? .25 : .12) * Math.max(bw, bh) + .02;
     const l = Math.max(0, box.left - pad), r = Math.min(1, box.right + pad), t = Math.max(0, box.top - pad), b = Math.min(1, box.bottom + pad);
     const sx = l * work.width, sy = t * work.height, sw = Math.max(1, (r - l) * work.width), sh = Math.max(1, (b - t) * work.height);
     const scale = Math.min(1024 / Math.max(sw, sh), Math.max(1, 320 / Math.min(sw, sh)));
@@ -211,19 +212,21 @@
       say('Finding items…');
       const full = toJpeg(work);
       const located = await post('/api/multi/locate', { image: full });
-      if (!located.count) { draw([]); say('No waste items were found in this photo.'); return; }
+      if (!located.shown) { draw([]); say('No waste items were found in this photo. Try a closer, well-lit photo of the items.'); return; }
       const objects = located.objects;
-      // One item: the whole photo keeps the most context.
-      const single = objects.length <= 1;
-      const crops = single ? [full] : objects.map(o => crop(o.box));
+      // One item (or a box that is the whole photo): the full photo keeps the most context.
+      const single = objects.length === 1 || located.whole_photo;
+      const crops = single ? [full] : objects.map(o => crop(o.box, o.confidence));
       draw(single ? [] : objects);
       say(single ? 'Found 1 item. Sorting it…' : `Found ${objects.length} items. Sorting each one…`);
       const classified = await post('/api/multi/classify', { crops });
       const colors = render(crops, classified.items);
       if (!single) draw(objects, colors);
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
-      say(`${classified.items.length} item${classified.items.length === 1 ? '' : 's'} sorted in ${seconds}s.` +
-        (located.more_than_max ? ' More than 4 items were detected; only the first 4 are shown.' : ''));
+      const notes = [];
+      if (located.truncated) notes.push(`Showing the ${objects.length} clearest of ${located.detected > objects.length ? located.detected : 'more than ' + objects.length} detected items. Photograph the rest separately.`);
+      if (located.dense) notes.push('This looks like a pile: items overlap, so the boxes and results may be rough. Spread the items out and retake the photo for better results.');
+      say(`${classified.items.length} item${classified.items.length === 1 ? '' : 's'} sorted in ${seconds}s. ${notes.join(' ')}`.trim());
     } catch (error) {
       say(error instanceof Error ? error.message : 'Analysis failed.');
     } finally { busy = false; update(); }

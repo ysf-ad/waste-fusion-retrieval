@@ -1,6 +1,6 @@
 import { createHandler } from './service.mjs';
 import { PROVIDERS, isLiquid, supportsExact, askModel } from './providers.mjs';
-import { locateQuestions, parseLocate, MAX_ITEMS } from './multi.mjs';
+import { locateQuestions, parseLocate, MAX_ITEMS, LOCATE_MODEL } from './multi.mjs';
 import { MAX_IMAGE_BYTES, MAX_BASE64_CHARS, MAX_REQUEST_BYTES, IMAGE_LIMIT_MESSAGE, REQUEST_LIMIT_MESSAGE } from './image-limits.mjs';
 
 const LIMITS = { per_ip_per_minute: 60, per_location_per_minute: 120, approximate: true };
@@ -103,9 +103,10 @@ export function createDeployedHandler(items, ask) {
       const provider = env.DECISION_PROVIDER || 'jev';
       const configured = Object.hasOwn(PROVIDERS, provider) && Boolean(provider === 'jev' ? env.TYPESAFE_API_KEY :
         isLiquid(provider) ? env.LIQUID_API_KEY : env.AI || (env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID));
+      const multi = Boolean(env.LIQUID_API_KEY) && provider === 'jev';
       const modes = ['compact', ...(supportsExact(provider) ? ['exact'] : []), ...(provider === 'jev' ? ['trashnet', 'taco', 'realwaste', 'realwaste8'] : [])];
       return finish(asJson({ ready: configured, provider, model: PROVIDERS[provider]?.model || null, modes,
-        build_id: env.BUILD_ID || 'development', kiosk_open_set: true, public_inference: env.WASTEWIZARD_ALLOW_PUBLIC === 'true',
+        build_id: env.BUILD_ID || 'development', kiosk_open_set: true, multi_item: multi, public_inference: env.WASTEWIZARD_ALLOW_PUBLIC === 'true',
         rate_limits: LIMITS, rate_limit_enforced: Boolean(env.AI_IP_LIMITER && env.AI_GLOBAL_LIMITER), automatic_routing_enabled: false,
         image: { format: 'JPEG/PNG', suggested_width: 384, suggested_height: 384, minimum_side: 280, maximum_side: 1568,
           maximum_bytes: MAX_IMAGE_BYTES, maximum_base64_chars: MAX_BASE64_CHARS, maximum_request_bytes: MAX_REQUEST_BYTES } }));
@@ -152,13 +153,17 @@ export function createDeployedHandler(items, ask) {
         }
       }
       if (multiLocate) {
-        if ((env.DECISION_PROVIDER || 'jev') !== 'jev') throw Object.assign(new Error('Multi-item detection requires the Jev provider.'), { status: 400 });
+        // Locating needs Liquid's box-finding model; cataloging still uses the configured provider (Jev).
+        const locateModel = env.MULTI_LOCATE_MODEL || LOCATE_MODEL;
+        if (!isLiquid(locateModel) || !(ask || env.LIQUID_API_KEY)) {
+          return finish(asJson({ error: 'Multi-item detection is not available right now. Use the single-item demo.', code: 'multi_unavailable', automatic_routing_enabled: false }, 503));
+        }
         if (!/^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(normalized.body?.image || '')) throw Object.assign(new Error('Use a prepared JPEG or PNG image.'), { status: 400 });
         const askFn = ask || askModel;
         const t = performance.now();
-        const result = await askFn({ image: normalized.body.image, questions: locateQuestions(), provider: 'jev', env, timeoutMs: 4000 });
-        const located = parseLocate(result?.answers);
-        return finish(asJson({ ...located, max_items: MAX_ITEMS, model_calls: 1, usage: result?.usage ?? null,
+        const result = await askFn({ image: normalized.body.image, questions: locateQuestions(), provider: locateModel, env, timeoutMs: 6000 });
+        const located = parseLocate(result?.answers?.objs);
+        return finish(asJson({ ...located, max_items: MAX_ITEMS, model: locateModel, model_calls: 1, usage: result?.usage ?? null,
           inference_time_ms: Math.round(performance.now() - t), build_id: env.BUILD_ID || 'development', automatic_routing_enabled: false }));
       }
       if (multiClassify) {

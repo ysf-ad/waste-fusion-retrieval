@@ -1,50 +1,63 @@
-// Multi-item prototype: one Jev call counts the separate objects and boxes each
-// one; the client crops the boxes and each crop gets the normal exact decision.
-// Box questions are TypeSafe "dreamer-ready" (not production-grade) features.
+// Multi-item prototype. One Liquid d1.2 `boxes` call finds every separate object
+// (a Jev positional-box version was tested on realistic photos and returned
+// mostly misplaced boxes); the client crops each box and every crop then gets the
+// normal Jev exact catalog decision.
 export const MAX_ITEMS = 4;
-const ORDINALS = ['leftmost', '2nd from the left', '3rd from the left', '4th from the left'];
-const COUNTS = { zero: 0, one: 1, two: 2, three: 3, four_plus: 4 };
+export const MAX_SLOTS = 8;
+export const LOCATE_MODEL = 'd1.2';
 
 export function locateQuestions() {
-  const questions = {
-    count: { type: 'choice', instructions: 'How many separate objects that someone might throw away are in `photo`? Count each distinct physical object once. Ignore hands, people, furniture, walls, floors and background.',
-      criteria: { zero: 'None', one: 'One', two: 'Two', three: 'Three', four_plus: 'Four or more' } },
-  };
-  ORDINALS.forEach((ordinal, index) => {
-    questions[`obj_${index + 1}`] = { type: 'box', instructions: `the ${ordinal} separate disposable object in \`photo\` (ignore hands, people, furniture and background)` };
-  });
-  return questions;
+  return { objs: { type: 'boxes', max: MAX_SLOTS,
+    instructions: 'Every separate object in `photo` that someone might throw away. One box per physical object; a bowl with food in it, a bottle with its cap, or a cutlery packet is one object. Ignore hands, people, furniture, walls, floors and background.' } };
 }
 
 const area = b => Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
+function intersection(a, b) {
+  return area({ left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) });
+}
 export function overlap(a, b) {
-  const inter = area({ left: Math.max(a.left, b.left), right: Math.min(a.right, b.right), top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) });
-  const union = area(a) + area(b) - inter;
+  const inter = intersection(a, b), union = area(a) + area(b) - inter;
   return union > 0 ? inter / union : 0;
+}
+// Share of the smaller box that lies inside the other (nested boxes score ~1).
+export function containment(a, b) {
+  const smaller = Math.min(area(a), area(b));
+  return smaller > 0 ? intersection(a, b) / smaller : 0;
 }
 function validBox(box) {
   if (!box || typeof box !== 'object') return false;
   const values = ['top', 'bottom', 'left', 'right'].map(key => box[key]);
   return values.every(v => Number.isFinite(v) && v >= 0 && v <= 1) && box.left < box.right && box.top < box.bottom && area(box) >= 0.0004;
 }
+// Higher is better. Box confidence is often ~0 for a valid but awkwardly framed
+// item, so it only softly weights the ranking.
+export const rank = o => o.found * (0.3 + o.confidence) * Math.sqrt(area(o.box));
 
-// Keeps at most `count` boxes, drops duplicates (same object boxed twice) and
-// returns them left to right. A missing/invalid count yields no objects.
-export function parseLocate(answers) {
-  const count = answers?.count;
-  const expected = Object.hasOwn(COUNTS, count?.choice) ? COUNTS[count.choice] : null;
-  if (expected === null) throw Object.assign(new Error('Invalid item count from the model.'), { status: 502 });
-  const candidates = [];
-  for (let i = 1; i <= Math.min(expected, MAX_ITEMS); i++) {
-    const answer = answers[`obj_${i}`];
-    if (!validBox(answer?.box)) continue;
-    const box = { top: answer.box.top, bottom: answer.box.bottom, left: answer.box.left, right: answer.box.right };
-    const confidence = Number.isFinite(answer.confidence) ? answer.confidence : null;
-    const duplicate = candidates.findIndex(other => overlap(other.box, box) > 0.5);
-    if (duplicate === -1) candidates.push({ box, confidence });
-    else if ((confidence ?? 0) > (candidates[duplicate].confidence ?? 0)) candidates[duplicate] = { box, confidence };
+// answer: the Liquid `boxes` answer. Returns the best MAX_ITEMS objects left to
+// right plus how many were detected, for honest "showing 4 of N" messaging.
+export function parseLocate(answer) {
+  if (!answer || answer.type !== 'boxes' || !Array.isArray(answer.boxes)) throw Object.assign(new Error('Invalid detection response from the model.'), { status: 502 });
+  const found = [];
+  for (const entry of answer.boxes) {
+    if (!validBox(entry?.box)) continue;
+    const presence = Number.isFinite(entry.found) ? entry.found : 1;
+    if (presence < 0.5) continue;
+    const confidence = Number.isFinite(entry.confidence) ? Math.min(1, Math.max(0, entry.confidence)) : 0;
+    const box = { top: entry.box.top, bottom: entry.box.bottom, left: entry.box.left, right: entry.box.right };
+    // Tiny zero-confidence slots are leftovers, not items.
+    if (confidence < 0.05 && area(box) < 0.008) continue;
+    found.push({ box, confidence, found: presence });
   }
-  candidates.sort((a, b) => a.box.left - b.box.left);
-  return { count: expected, count_label: count.choice, count_probability: count.probabilities?.[count.choice] ?? null,
-    more_than_max: count.choice === 'four_plus', objects: candidates };
+  const kept = [];
+  for (const candidate of found.sort((a, b) => rank(b) - rank(a))) {
+    const clash = kept.some(other => overlap(other.box, candidate.box) > 0.5 || containment(other.box, candidate.box) > 0.85);
+    if (!clash) kept.push(candidate);
+  }
+  const objects = kept.slice(0, MAX_ITEMS).sort((a, b) => a.box.left - b.box.left);
+  const detected = kept.length;
+  return { detected, shown: objects.length, truncated: detected > MAX_ITEMS || answer.at_least === true,
+    // A pile of touching items: boxes overlap and are individually unreliable.
+    dense: detected >= 5 || answer.at_least === true,
+    whole_photo: objects.length === 1 && area(objects[0].box) >= 0.8,
+    model_count: Number.isFinite(answer.count) ? answer.count : detected, objects };
 }
