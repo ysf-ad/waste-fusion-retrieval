@@ -80,7 +80,7 @@
     </div>
     <div class="actions">
       <button class="btn" id="analyze" type="button" disabled>Find and sort items</button>
-      <span class="note">Up to 4 items per photo. Works best with items spread out, not piled up.</span>
+      <span class="note">Up to 5 items per photo. Works best with items spread out, not piled up.</span>
     </div>
     <p id="status" role="status" aria-live="polite"></p>
   </section>
@@ -202,6 +202,7 @@ window.BennyCamera = (() => {
     const bitmap = await loadBitmap(file);
     try {
       if (bitmap.width * bitmap.height > 24_000_000) throw new Error('Choose an image under 24 megapixels.');
+      if (Math.max(bitmap.width, bitmap.height) < 200) throw new Error('That photo is too small to analyze. Use a larger photo.');
       const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
       work = document.createElement('canvas');
       work.width = Math.max(1, Math.round(bitmap.width * scale)); work.height = Math.max(1, Math.round(bitmap.height * scale));
@@ -231,7 +232,19 @@ window.BennyCamera = (() => {
     });
     $('stage').classList.add('on');
   }
-  const toJpeg = (canvas, quality = .9) => canvas.toDataURL('image/jpeg', quality);
+  // The model needs at least ~280 px on every side. A very narrow crop (or a panorama)
+  // is centered on a neutral canvas instead of being stretched.
+  const MIN_SIDE = 320;
+  function padMin(canvas) {
+    if (canvas.width >= MIN_SIDE && canvas.height >= MIN_SIDE) return canvas;
+    const out = document.createElement('canvas');
+    out.width = Math.max(canvas.width, MIN_SIDE); out.height = Math.max(canvas.height, MIN_SIDE);
+    const ctx = out.getContext('2d', { alpha: false });
+    ctx.fillStyle = '#808080'; ctx.fillRect(0, 0, out.width, out.height);
+    ctx.drawImage(canvas, Math.round((out.width - canvas.width) / 2), Math.round((out.height - canvas.height) / 2));
+    return out;
+  }
+  const toJpeg = (canvas, quality = .9) => padMin(canvas).toDataURL('image/jpeg', quality);
   // Pad each box so the crop keeps the whole item, then scale to a size the model reads well.
   function crop(box, confidence) {
     const bw = box.right - box.left, bh = box.bottom - box.top;
@@ -324,13 +337,17 @@ window.BennyCamera = (() => {
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
       const notes = [];
       if (located.truncated) notes.push(`Showing the ${objects.length} clearest of ${located.detected > objects.length ? located.detected : 'more than ' + objects.length} detected items. Photograph the rest separately.`);
-      if (located.dense) notes.push('This looks like a pile: items overlap, so the boxes and results may be rough. Spread the items out and retake the photo for better results.');
+      if (located.dense) notes.push('Some items overlap or sit close together, so boxes and results may be rough. Spreading the items out gives better results.');
       say(`${keep.length} item${keep.length === 1 ? '' : 's'} sorted in ${seconds}s. ${notes.join(' ')}`.trim());
     } catch (error) {
       say(error instanceof Error ? error.message : 'Analysis failed.');
     } finally { busy = false; update(); }
   });
-  const choose = async file => { if (!file || busy) return; try { await select(file); } catch (e) { say(e.message); } };
+  const choose = async file => {
+    if (!file || busy) return;
+    try { await select(file); }
+    catch (e) { say(e?.name === 'InvalidStateError' || /decode/i.test(e?.message || '') ? 'That file could not be read as an image. Choose a JPEG or PNG photo.' : (e?.message || 'Could not read that photo.')); }
+  };
   fileInput.addEventListener('change', () => choose(fileInput.files?.[0]));
   cameraFile.addEventListener('change', () => choose(cameraFile.files?.[0]));
   const cameraControl = window.BennyCamera?.attach({ enabled: () => !busy, onPhoto: photo => choose(photo) });

@@ -53,7 +53,7 @@ test('parseLocate keeps a valid low-confidence item but drops tiny zero-confiden
   assert.equal(r.objects[0].box.left, .1);
 });
 
-test('parseLocate caps at four best items and flags truncation', () => {
+test('parseLocate caps at the best MAX_ITEMS items and flags truncation', () => {
   // Seven well-separated items (a tidy table): truncated, but not a pile.
   const list = Array.from({ length: 7 }, (_, i) => entry(i * .14, i * .14 + .1, .2, .5 + i * .02, .3 + i * .1));
   const r = parseLocate(boxes(list));
@@ -151,7 +151,7 @@ test('POST /api/multi/classify runs each crop through the exact decision in para
 
 test('POST /api/multi/classify rejects empty, too many, or non-string crops', async () => {
   const handler = createDeployedHandler(items, async () => { throw new Error('must not call'); });
-  for (const crops of [[], [JPEG, JPEG, JPEG, JPEG, JPEG], [1], 'x']) {
+  for (const crops of [[], Array(MAX_ITEMS + 1).fill(JPEG), [1], 'x']) {
     assert.equal((await handler(post('/api/multi/classify', { crops }), env())).status, 400, JSON.stringify(crops).slice(0, 20));
   }
 });

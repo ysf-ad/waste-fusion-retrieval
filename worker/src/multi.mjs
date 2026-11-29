@@ -2,7 +2,7 @@
 // (a Jev positional-box version was tested on realistic photos and returned
 // mostly misplaced boxes); the client crops each box and every crop then gets the
 // normal Jev exact catalog decision.
-export const MAX_ITEMS = 4;
+export const MAX_ITEMS = 5;
 export const MAX_SLOTS = 8;
 export const LOCATE_MODEL = 'd1.2';
 
@@ -70,10 +70,10 @@ export function parseLocate(answers) {
   const objects = kept.slice(0, MAX_ITEMS).sort((a, b) => a.box.left - b.box.left);
   const detected = kept.length;
   const atLeast = list.some(a => a.at_least === true && a.boxes.length >= MAX_SLOTS);
-  // A pile: most boxes touch another box, so each box is unreliable.
+  // Overlapping or crowded boxes: each box is less reliable.
   const touching = kept.filter((item, i) => kept.some((other, j) => i !== j && touches(item.box, other.box))).length;
   return { detected, shown: objects.length, truncated: detected > MAX_ITEMS || atLeast,
-    dense: detected >= 5 && touching / detected >= 0.5,
+    dense: detected >= 4 && touching / detected >= 0.34,
     whole_photo: objects.length === 1 && area(objects[0].box) >= 0.8,
     model_count: Math.max(...list.map(a => Number.isFinite(a.count) ? a.count : 0), detected), objects };
 }
