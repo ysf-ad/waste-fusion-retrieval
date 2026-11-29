@@ -26,6 +26,11 @@ except ImportError:
 
 # --- Configuration ---
 MOTION_SENSOR_PIN = 17  # GPIO pin for motion sensor
+# pir = hardware sensor (default, unchanged), camera = camera-only "item placed" detection, both = either
+TRIGGER_MODE = os.getenv('TRIGGER_MODE', 'pir').lower()
+if TRIGGER_MODE not in ('pir', 'camera', 'both'):
+    raise ValueError("TRIGGER_MODE must be pir, camera or both")
+WATCH_FPS = float(os.getenv('WATCH_FPS', '4'))
 CAPTURE_DELAY = 3     # Seconds to wait after motion before capturing
 API_ENDPOINT = os.getenv('API_ENDPOINT', 'https://waste-wizard-clef.yousifaldakoki.workers.dev/predict')
 if not API_ENDPOINT.rstrip('/').endswith('/predict'):
@@ -118,16 +123,47 @@ def init_hardware():
         camera.start()
         print("Camera initialized successfully")
         
-        # Initialize motion sensor
-        pir = MotionSensor(MOTION_SENSOR_PIN)
-        pir.when_motion = on_motion_detected
-        pir.when_no_motion = on_motion_stopped
-        print(f"Motion sensor initialized on GPIO {MOTION_SENSOR_PIN}")
+        if TRIGGER_MODE in ('pir', 'both'):
+            pir = MotionSensor(MOTION_SENSOR_PIN)
+            pir.when_motion = on_motion_detected
+            pir.when_no_motion = on_motion_stopped
+            print(f"Motion sensor initialized on GPIO {MOTION_SENSOR_PIN}")
+        if TRIGGER_MODE in ('camera', 'both'):
+            threading.Thread(target=watch_scene, daemon=True).start()
+            print(f"Camera presence detection running at {WATCH_FPS} fps")
         
         return True
     except Exception as e:
         print(f"Failed to initialize hardware: {e}")
         return False
+
+
+def watch_scene():
+    """Camera-only trigger: start the countdown when an item is placed and held still."""
+    if __package__:
+        from .presence import PresenceDetector, downsample_luma
+    else:
+        from presence import PresenceDetector, downsample_luma
+    detector = PresenceDetector()
+    was_enabled = True
+    while True:
+        time.sleep(1.0 / WATCH_FPS)
+        if not motion_enabled or capture_in_progress:
+            was_enabled = False
+            continue
+        if not was_enabled:  # re-armed after a result: learn the (empty) scene again
+            detector.reset()
+            was_enabled = True
+        try:
+            with camera_lock:
+                yuv = camera.capture_array("lores")
+            luma = downsample_luma(yuv[:480], 640, 480)
+        except Exception as e:
+            print(f"Presence frame failed: {e}")
+            time.sleep(1)
+            continue
+        if detector.feed(luma, time.time()) == 'trigger':
+            on_motion_detected()
 
 
 def on_motion_detected():
@@ -216,7 +252,8 @@ def status():
     return jsonify({
         'pi_available': PI_AVAILABLE,
         'camera_ready': camera is not None,
-        'motion_sensor_ready': pir is not None,
+        'motion_sensor_ready': pir is not None or (TRIGGER_MODE != 'pir' and camera is not None),
+        'trigger_mode': TRIGGER_MODE,
         'motion_detected': motion_detected_flag,
         'capture_in_progress': capture_in_progress,
         'has_capture': latest_capture is not None,

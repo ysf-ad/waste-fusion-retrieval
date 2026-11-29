@@ -26,7 +26,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 # Copy static files and Python service
 COPY static/ /app/static/
-COPY pi_camera_service.py /app/
+COPY pi_camera_service.py presence.py /app/
 
 # Configuration via environment variables
 ENV CAPTURE_DELAY=15
