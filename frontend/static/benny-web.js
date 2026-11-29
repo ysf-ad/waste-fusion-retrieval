@@ -36,6 +36,25 @@ window.BennyWeb = (() => {
             throw new Error('Could not prepare a sufficiently small image.');
         } finally { bitmap.close(); }
     }
+    const toDataUrl = blob => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+    });
+    // Most photos hold one item and keep the normal flow. If a quick locate pass finds
+    // two or more separate items, hand the photo to /multi. Any failure falls back to single.
+    async function handOffIfMultiple(payload) {
+        try {
+            const image = await toDataUrl(payload);
+            const response = await fetch('/api/multi/locate', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({image}), signal:AbortSignal.timeout(5000)});
+            if (!response.ok) return false;
+            const located = await response.json();
+            if (!(located.shown >= 2) || located.whole_photo) return false;
+            window.sessionStorage.setItem('benny-handoff', image);
+            location.href = '/multi?from=benny';
+            return true;
+        } catch { try { window.sessionStorage.removeItem('benny-handoff'); } catch { /* optional */ } return false; }
+    }
     function setup(callbacks) {
         const section = document.getElementById('web-demo');
         section.hidden = false;
@@ -158,6 +177,9 @@ window.BennyWeb = (() => {
             const selected = selectedPhoto();
             await runLive(status, async () => {
                 const payload = await prepareUpload(selected);
+                say(status, 'Looking for items…');
+                if (await handOffIfMultiple(payload)) { say(status, 'Several items found. Opening multi-item view…'); return; }
+                say(status, '');
                 file.value = camera.value = '';
                 captured = null;
                 refreshPhoto();

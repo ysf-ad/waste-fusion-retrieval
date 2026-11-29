@@ -18,7 +18,7 @@ const escapedScript = text => text.replace(/<\/script/gi, '<\\/script');
 function harness({ protocol = 'file:', health = { ready: true, modes: ['exact'], rate_limit_enforced: true, kiosk_open_set: true },
     healthOK = true, healthWait = null, predictionWait = null, dimensions = [640, 480], encodedSize = 500, mime = 'image/jpeg', predictionStatus = 200,
     prediction = { status: 'catalog_match', selected_item: 'Fixture live can', policy_category: 'Blue Bin', match_probability: .94, instructions: ['Fixture instruction'], automatic_routing_enabled: false },
-    storage = new Map(), storageAvailable = true, storageThrows = false } = {}) {
+    storage = new Map(), storageAvailable = true, storageThrows = false, multiLocate = null } = {}) {
     const requests = [], bitmaps = [], canvases = [], timers = new Map(), blobs = new Map();
     let cameraCalls = 0, eventSources = 0, serial = 0;
     class Element {
@@ -88,9 +88,9 @@ function harness({ protocol = 'file:', health = { ready: true, modes: ['exact'],
     get('canvas-display').getContext = () => ({ drawImage() {} });
     get('canvas-display').toDataURL = () => 'data:image/jpeg;base64,AA==';
     const stored = new Map();
-    const context = vm.createContext({ document, location: { protocol }, console,
+    const context = vm.createContext({ document, location: { protocol, href: '' }, console,
         Blob, File, FormData, AbortController, AbortSignal, atob,
-        FileReader: class { readAsDataURL() { this.onload({ target: { result: 'data:image/jpeg;base64,AA==' } }); } },
+        FileReader: class { readAsDataURL() { this.result = 'data:image/jpeg;base64,AA=='; this.onload({ target: { result: this.result } }); } },
         Image: class { constructor() { this.width = dimensions[0]; this.height = dimensions[1]; } set src(value) { this._src = value; this.onload(); } },
         URL: { createObjectURL(blob) { const url = `blob:fixture-${++serial}`; blobs.set(url, blob); return url; }, revokeObjectURL(url) { blobs.delete(url); } },
         performance: { now: () => 100 }, localStorage: { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)) },
@@ -103,6 +103,7 @@ function harness({ protocol = 'file:', health = { ready: true, modes: ['exact'],
             bitmaps.push({ file, options, bitmap }); return bitmap;
         },
         fetch: async (url, options = {}) => {
+            if (url === '/api/multi/locate') return multiLocate ? { ok: true, json: async () => multiLocate } : { ok: false, json: async () => ({}) };
             requests.push({ url, options });
             if (url === '/api/health') { if (healthWait) await healthWait; return { ok: healthOK, json: async () => health }; }
             if (['/predict', '/api/classify'].includes(url)) {
@@ -540,4 +541,21 @@ test('paste ignores text, rejects unsupported image types, and is inert offline'
     const offline = harness({ protocol: 'file:' });
     offline.get('camera-page').classList.add('active');
     assert.equal((await offline.paste('image/png')).prevented, false);
+});
+
+test('a photo with several items is handed to /multi, a single item keeps the normal flow', async () => {
+    const live = { ready: true, modes: ['exact'], rate_limit_enforced: true, kiosk_open_set: true };
+    const several = harness({ protocol: 'http:', health: live, multiLocate: { shown: 3, whole_photo: false } });
+    await several.selectPhoto();
+    await several.get('web-submit').click();
+    assert.equal(several.context.location.href, '/multi?from=benny');
+    assert.match(several.storage.get('benny-handoff'), /^data:image\/jpeg/);
+    assert.equal(several.requests.filter(r => r.url === '/predict' || r.url === '/api/classify').length, 0, 'no single analysis is sent');
+    for (const multiLocate of [null, { shown: 1, whole_photo: false }, { shown: 2, whole_photo: true }]) {
+        const single = harness({ protocol: 'http:', health: live, multiLocate });
+        await single.selectPhoto();
+        await single.get('web-submit').click();
+        assert.equal(single.context.location.href, '');
+        assert.equal(single.requests.filter(r => r.url === '/predict' || r.url === '/api/classify').length, 1);
+    }
 });

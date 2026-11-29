@@ -379,6 +379,14 @@ window.BennyCamera = (() => {
     choose(item.getAsFile());
   });
   update();
+  // A photo handed over from the main page (it already found several items there).
+  try {
+    const handoff = sessionStorage.getItem('benny-handoff');
+    if (handoff) {
+      sessionStorage.removeItem('benny-handoff');
+      fetch(handoff).then(r => r.blob()).then(blob => choose(new File([blob], 'photo.jpg', { type: 'image/jpeg' }))).then(() => { if (selected) analyzeBtn.click(); });
+    }
+  } catch { /* handoff is optional */ }
 })();
 </script>
 </body>
